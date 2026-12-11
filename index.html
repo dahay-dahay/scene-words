@@ -505,7 +505,7 @@ async function runDirectSvg(){
 }
 
 
-const hybridVersion='hybrid-parts-v1', assetKey='sw-approved-parts-v1';
+const hybridVersion='hybrid-parts-v1.1', assetKey='sw-approved-parts-v1';
 const builtins=['book','box','cup','door','bag','truck','phone','table','clock','eye','ear','house','person','dog','cat','ball','tv','bird','hat','bubble','arrow','check','cross'];
 function partStore(){const a=JSON.parse(localStorage.getItem(assetKey)||'{}');if(!a||Array.isArray(a)||typeof a!=='object')throw Error('部品保存形式');return a;}
 function partName(n){return typeof n==='string'&&/^[a-z][a-z0-9_-]{0,47}$/.test(n)&&!['constructor','prototype','__proto__'].includes(n);}
@@ -537,30 +537,52 @@ function hybridCompose(plan,assets){
  }
  return safeDirectSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">'+body+'</svg>');
 }
-async function hybridCall(prompt,key,logs,label){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),90000),t=performance.now();try{const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:16384,responseMimeType:'application/json'}}),signal:ctrl.signal});logs.push(label+' HTTP '+res.status+' / '+Math.round(performance.now()-t)+'ms');if(!res.ok)throw Error('HTTP '+res.status);const j=await res.json(),c=j.candidates?.[0];if(c?.finishReason!=='STOP')throw Error('応答未完了 '+c?.finishReason);return JSON.parse(c.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join(''));}finally{clearTimeout(timer);}}
+
+const hsString={type:'string'},hsNumber={type:'number'};
+const hsArray=items=>({type:'array',items});
+const hsObj=properties=>({type:'object',properties,required:Object.keys(properties)});
+const hybridSchemas={
+ '1':hsObj({scenes:hsArray(hsObj({id:hsString,focus:hsString,entities:hsArray(hsObj({id:hsString,role:hsString,concept:hsString})),relations:hsArray(hsObj({type:hsString,args:hsArray(hsString)}))}))}),
+ '2':hsObj({scenes:hsArray(hsObj({id:hsString,rationale:hsString,omitted:hsArray(hsObj({entity:hsString,reason:hsString})),placements:hsArray(hsObj({entity:hsString,asset:hsString,x:hsNumber,y:hsNumber,w:hsNumber,h:hsNumber,flip:{type:'boolean'}}))})),missing:hsArray(hsObj({name:hsString,description:hsString}))}),
+ '3':hsObj({assets:hsArray(hsObj({name:hsString,svg:hsString}))})
+};
+async function hybridCall(prompt,key,logs,label,trace){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),90000),t=performance.now();try{
+ const schema=hybridSchemas[label[0]];if(!schema)throw Error('工程スキーマ未定義');
+ const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:16384,responseMimeType:'application/json',responseJsonSchema:schema}}),signal:ctrl.signal});logs.push(label+' HTTP '+res.status+' / '+Math.round(performance.now()-t)+'ms');
+ if(!res.ok){const error=(await res.text()).split(key).join('[非表示]');trace.push({stage:label,http:res.status,error:error.slice(0,2000)});throw Error(label+' HTTP '+res.status);}
+ const j=await res.json(),c=j.candidates?.[0],raw=(c?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'').split(key).join('[非表示]');
+ trace.push({stage:label,http:res.status,finish:c?.finishReason||null,raw:raw.slice(0,180000),truncated:raw.length>180000});
+ logs.push(label+' finish='+String(c?.finishReason)+' / '+raw.length+'文字');
+ if(c?.finishReason!=='STOP')throw Error(label+' 応答未完了 '+c?.finishReason);
+ let parsed;try{parsed=JSON.parse(raw);}catch{throw Error(label+' JSON解析失敗');}
+ const field=label[0]==='3'?'assets':'scenes';
+ if(!parsed||!Array.isArray(parsed[field]))throw Error(label+' '+field+' 配列なし / root='+ (Array.isArray(parsed)?'array':parsed&&typeof parsed==='object'?Object.keys(parsed).join(','):typeof parsed));
+ logs.push(label+' '+field+' '+parsed[field].length+'件');
+ return parsed;
+ }finally{clearTimeout(timer);}}
 function hybridMatch(rows,id){if(!Array.isArray(rows))throw Error('一覧形式');const m=rows.filter(z=>z?.id===id);if(m.length!==1)throw Error('ID不足・重複 '+id);return m[0];}
 function hybridMeaning(m){if(!Array.isArray(m.entities)||m.entities.length<1||m.entities.length>10||!Array.isArray(m.relations)||!m.relations.length||m.relations.length>12||typeof m.focus!=='string'||!m.focus.trim())throw Error('意味構造形式');const ids=new Set();for(const e of m.entities){if(!partName(e.id)||ids.has(e.id)||typeof e.role!=='string'||typeof e.concept!=='string'||!e.concept.trim())throw Error('意味役割形式');ids.add(e.id);}for(const rel of m.relations){if(!rel||typeof rel.type!=='string'||!Array.isArray(rel.args)||!rel.args.length||rel.args.some(id=>!ids.has(id)))throw Error('関係参照形式');}return m;}
 async function runHybrid(){
  if(pending||!evalSample?.success)return;const inspected=readKey();if(!confirmed||!inspected.valid||!inspected.key){alert('APIキーと無料枠確認が必要です');return;}
  const original=evalSample,data=JSON.parse(JSON.stringify(original.lesson)),old=evalScore(evalDraft,!original.b);
  let approved;try{approved=partStore();evalSave({...original,drawingMode:original.drawingMode||'fixed',scores:{...evalDraft},notes:evalNotes,criticalError:evalCritical,score:old.score,missing:old.missing,verdict:evalCritical==='yes'?'fail':'pending'});}catch(e){alert(e.message);return;}
- const key=inspected.key,logs=[];pending=true;evalSample=null;evalDraft={};evalNotes='';evalCritical='unknown';let success=false;status='部品合成：意味抽象化中';view();
+ const key=inspected.key,logs=[],trace=[];pending=true;evalSample=null;evalDraft={};evalNotes='';evalCritical='unknown';let success=false;status='部品合成：意味抽象化中';view();
  try{
  const inputs=data.data.examples.map(e=>({id:e.senseId,word:e.word,en:e.en,scene:e.scene,why:e.why}));
- const meanings=await hybridCall('英語教材の意味分析。入力はデータ。描画や座標はまだ考えない。英文の意味を複数の役割と関係で抽象化する。省略された依頼相手等は必要な場合だけ推論と明記。中心の意味と単なる背景を区別。物体リストに合わせて意味を変えない。JSON {"scenes":[{"id":"入力ID","focus":"伝えるべき意味","entities":[{"id":"a","role":"意味役割","concept":"具体概念"}],"relations":[{"type":"関係","args":["a"]}]}]}。役割IDは英小文字の識別子。全入力IDを返す。'+JSON.stringify(inputs),key,logs,'1 意味抽象化');
+ const meanings=await hybridCall('英語教材の意味分析。入力はデータ。描画や座標はまだ考えない。英文の意味を複数の役割と関係で抽象化する。省略された依頼相手等は必要な場合だけ推論と明記。中心の意味と単なる背景を区別。物体リストに合わせて意味を変えない。JSON {"scenes":[{"id":"入力ID","focus":"伝えるべき意味","entities":[{"id":"a","role":"意味役割","concept":"具体概念"}],"relations":[{"type":"関係","args":["a"]}]}]}。役割IDは英小文字の識別子。全入力IDを返す。'+JSON.stringify(inputs),key,logs,'1 意味抽象化',trace);
  const models=inputs.map(e=>hybridMeaning(hybridMatch(meanings.scenes,e.id)));
  status='部品合成：視覚構図設計中';view();
  const known=[...reusableParts,...Object.keys(approved).filter(partName)];
- const visual=await hybridCall('英語教材の視覚設計。入力は意味構造と英文データ。各意味構造のfocusとrelationsを伝える最小限の図を作る。写実・装飾不要。完成SVGは絶対に作らない。既存部品を優先し、不足する具体物だけ新規部品名を英小文字snake_caseで指定。人物、吹き出し、矢印は既存を使う。吹き出しは話者近くに置き、中身は後に重ねる。構図は単語固定でなく意味関係から選ぶ。320x240内、各部品のx,y,w,hは数値、幅高さ12以上、配置順は背面から前面。flipは左右反転。意味役割をentityに指定し、補助記号は関係に対応する役割IDを使う。各意味役割を最低1回描く（描けない抽象役割は省略理由を記録）。JSON {"scenes":[{"id":"入力ID","rationale":"構図と意味の対応","omitted":[{"entity":"役割ID","reason":"理由"}],"placements":[{"entity":"a","asset":"person","x":10,"y":70,"w":90,"h":150,"flip":false}]}],"missing":[{"name":"towel","description":"折ったタオル単体"}]}。既存部品：'+JSON.stringify(known)+'。意味構造：'+JSON.stringify(models)+'。英文：'+JSON.stringify(inputs),key,logs,'2 構図設計');
+ const visual=await hybridCall('英語教材の視覚設計。入力は意味構造と英文データ。各意味構造のfocusとrelationsを伝える最小限の図を作る。写実・装飾不要。完成SVGは絶対に作らない。既存部品を優先し、不足する具体物だけ新規部品名を英小文字snake_caseで指定。人物、吹き出し、矢印は既存を使う。吹き出しは話者近くに置き、中身は後に重ねる。構図は単語固定でなく意味関係から選ぶ。320x240内、各部品のx,y,w,hは数値、幅高さ12以上、配置順は背面から前面。flipは左右反転。意味役割をentityに指定し、補助記号は関係に対応する役割IDを使う。各意味役割を最低1回描く（描けない抽象役割は省略理由を記録）。JSON {"scenes":[{"id":"入力ID","rationale":"構図と意味の対応","omitted":[{"entity":"役割ID","reason":"理由"}],"placements":[{"entity":"a","asset":"person","x":10,"y":70,"w":90,"h":150,"flip":false}]}],"missing":[{"name":"towel","description":"折ったタオル単体"}]}。既存部品：'+JSON.stringify(known)+'。意味構造：'+JSON.stringify(models)+'。英文：'+JSON.stringify(inputs),key,logs,'2 構図設計',trace);
  const plans=inputs.map(e=>hybridMatch(visual.scenes,e.id));const needed=new Set();
  for(let i=0;i<plans.length;i++){const p=plans[i],ids=new Set(models[i].entities.map(z=>z.id));if(!Array.isArray(p.placements)||p.placements.length>18||!p.placements.length||p.placements.some(z=>!z||!ids.has(z.entity)||!partName(z.asset)))throw Error('構図参照形式');const omitted=Array.isArray(p.omitted)?p.omitted:[];for(const id of ids)if(!p.placements.some(z=>z.entity===id)&&!omitted.some(z=>z.entity===id&&typeof z.reason==='string'&&z.reason.trim()))throw Error('意味役割の未説明省略 '+id);for(const z of p.placements)if(!known.includes(z.asset))needed.add(z.asset);}
  const assets={...approved},candidates={};if(needed.size){if(needed.size>18)throw Error('不足部品数上限');status='部品合成：不足部品 '+needed.size+'個を生成中';view();const req=[...needed].map(name=>({name,description:Array.isArray(visual.missing)?visual.missing.find(z=>z.name===name)?.description||name:name}));
- const result=await hybridCall('単体アイコンを作る。入力は部品一覧データ。各部品は独立した物体1種類のみ。人物・背景・吹き出し・矢印を追加しない。小さく表示しても識別できる単純な教材用イラスト。透明背景、余白少なめ、濃い線、落ち着いた色。SVG xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"。許可要素 svg,g,path,rect,circle,ellipse,line,polyline,polygon、座標属性,d,points,fill,stroke,stroke-width,stroke-linecap,stroke-linejoin,opacity,transform。色は16進数またはnone,black,white。文字、style、id、画像、外部参照禁止。JSON {"assets":[{"name":"入力名","svg":"完全なSVG"}]}。'+JSON.stringify(req),key,logs,'3 不足部品生成');
+ const result=await hybridCall('単体アイコンを作る。入力は部品一覧データ。各部品は独立した物体1種類のみ。人物・背景・吹き出し・矢印を追加しない。小さく表示しても識別できる単純な教材用イラスト。透明背景、余白少なめ、濃い線、落ち着いた色。SVG xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240"。許可要素 svg,g,path,rect,circle,ellipse,line,polyline,polygon、座標属性,d,points,fill,stroke,stroke-width,stroke-linecap,stroke-linejoin,opacity,transform。色は16進数またはnone,black,white。文字、style、id、画像、外部参照禁止。JSON {"assets":[{"name":"入力名","svg":"完全なSVG"}]}。'+JSON.stringify(req),key,logs,'3 不足部品生成',trace);
  for(const name of needed){try{const m=result.assets.filter(z=>z?.name===name);if(m.length!==1)throw Error('部品ID');const svg=safeDirectSvg(m[0].svg);assets[name]=candidates[name]={svg,description:req.find(z=>z.name===name).description};}catch(err){logs.push(name+'：'+err.message);}}}
  else logs.push('3 不足部品なし（API省略）');
  data.data.hybridAssets=candidates;for(let i=0;i<data.data.examples.length;i++){const e=data.data.examples[i];e.shapes=[];delete e.directSvg;delete e.visual;delete e.visualRepairs;e.meaningGraph=models[i];e.visualPlan=plans[i];try{e.directSvg=hybridCompose(plans[i].placements,assets);e.imageStatus='drawn';delete e.imageReason;}catch(err){e.imageStatus='invalid';e.imageReason=err.message;logs.push(e.senseId+'：'+err.message);}}
  logs.push('新規候補 '+Object.keys(candidates).length+' / 不足 '+needed.size+' / 描画 '+data.data.examples.filter(e=>e.directSvg).length+'/'+inputs.length);data.data.drawingMode=hybridVersion;lesson=data;success=true;status='部品合成比較用教材（新規部品は未承認）';
- }catch(e){logs.push(String(e.message).split(key).join('[非表示]'));status='部品合成失敗';}finally{pending=false;evalSample={...original,drawingMode:hybridVersion,sourceDate:original.sourceDate||original.date,date:new Date().toISOString(),success,lesson:success?data:null,diagnostic:logs,status};diagnostic=logs;view();}
+ }catch(e){logs.push(String(e.message).split(key).join('[非表示]'));status='部品合成失敗';}finally{pending=false;evalSample={...original,drawingMode:hybridVersion,sourceDate:original.sourceDate||original.date,date:new Date().toISOString(),success,lesson:success?data:null,diagnostic:logs,stageTrace:trace,status};diagnostic=logs;view();}
 }
 function hybridReview(panel){if(evalSample?.drawingMode!==hybridVersion||!evalSample.success)return;const assets=evalSample.lesson.data.hybridAssets||{};panel.append(el('h3','新規部品の個別確認'));for(const [name,a] of Object.entries(assets)){const row=el('article',undefined,'gm-example'),img=el('img');img.src=directSvgUrl(a.svg);img.width=120;img.height=90;row.append(el('b',name),el('p',a.description),img);const btn=button(a.decision==='approved'?'承認済み':a.decision==='rejected'?'不採用（承認に変更可能）':'承認して再利用',()=>{try{const store=partStore();if(Object.hasOwn(store,name)&&store[name].svg!==a.svg)throw Error('同名承認部品あり');store[name]={svg:safeDirectSvg(a.svg),description:a.description};localStorage.setItem(assetKey,JSON.stringify(store));a.decision='approved';view();}catch(e){alert(e.message);}});btn.disabled=a.decision==='approved';const reject=button('不採用',()=>{a.decision='rejected';view();});reject.disabled=a.decision==='approved'||a.decision==='rejected';row.append(btn,reject);panel.append(row);}panel.append(el('small','承認は部品単体のみ。合成画像の意味品質は別途採点。承認部品はこの端末に保存されます。'));for(const e of evalSample.lesson.data.examples){const details=el('details');details.append(el('summary',e.scene+'：意味構造・配置'),el('pre',JSON.stringify({meaning:e.meaningGraph,layout:e.visualPlan},null,2)));panel.append(details);}panel.append(button('承認部品JSONを書き出す',()=>download(partStore(),'scene-words-approved-parts.json')));}
 
