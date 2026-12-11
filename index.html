@@ -505,7 +505,7 @@ async function runDirectSvg(){
 }
 
 
-const hybridVersion='hybrid-parts-v1.3', assetKey='sw-approved-parts-v1';
+const hybridVersion='hybrid-parts-v1.4', assetKey='sw-approved-parts-v1';
 const builtins=['book','box','cup','door','bag','truck','phone','table','clock','eye','ear','house','person','dog','cat','ball','tv','bird','hat','bubble','arrow','check','cross'];
 function partStore(){const a=JSON.parse(localStorage.getItem(assetKey)||'{}');if(!a||Array.isArray(a)||typeof a!=='object')throw Error('部品保存形式');return a;}
 function partName(n){return typeof n==='string'&&/^[a-z][a-z0-9_-]{0,47}$/.test(n)&&!['constructor','prototype','__proto__'].includes(n);}
@@ -546,12 +546,12 @@ const hybridSchemas={
  '2':hsObj({scenes:hsArray(hsObj({id:hsString,rationale:hsString,omitted:hsArray(hsObj({entity:hsString,reason:hsString})),placements:hsArray(hsObj({targetType:{type:'string',enum:['entity','relation']},entity:hsString,asset:hsString,x:hsNumber,y:hsNumber,w:hsNumber,h:hsNumber,flip:{type:'boolean'}}))})),missing:hsArray(hsObj({name:hsString,description:hsString}))}),
  '3':hsObj({assets:hsArray(hsObj({name:hsString,svg:hsString}))})
 };
-async function hybridCall(prompt,key,logs,label,trace){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),90000),t=performance.now();try{
+async function hybridCallOnce(prompt,key,logs,label,trace,attempt){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),90000),t=performance.now();try{
  const schema=hybridSchemas[label[0]];if(!schema)throw Error('工程スキーマ未定義');
  const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:16384,responseMimeType:'application/json',responseJsonSchema:schema}}),signal:ctrl.signal});logs.push(label+' HTTP '+res.status+' / '+Math.round(performance.now()-t)+'ms');
- if(!res.ok){const error=(await res.text()).split(key).join('[非表示]');trace.push({stage:label,http:res.status,error:error.slice(0,2000)});throw Error(label+' HTTP '+res.status);}
+ if(!res.ok){const error=(await res.text()).split(key).join('[非表示]');trace.push({stage:label,attempt,http:res.status,error:error.slice(0,2000)});const err=Error(label+' HTTP '+res.status);err.httpStatus=res.status;throw err;}
  const j=await res.json(),c=j.candidates?.[0],raw=(c?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'').split(key).join('[非表示]');
- trace.push({stage:label,http:res.status,finish:c?.finishReason||null,raw:raw.slice(0,180000),truncated:raw.length>180000});
+ trace.push({stage:label,attempt,http:res.status,finish:c?.finishReason||null,raw:raw.slice(0,180000),truncated:raw.length>180000});
  logs.push(label+' finish='+String(c?.finishReason)+' / '+raw.length+'文字');
  if(c?.finishReason!=='STOP')throw Error(label+' 応答未完了 '+c?.finishReason);
  let parsed;try{parsed=JSON.parse(raw);}catch{throw Error(label+' JSON解析失敗');}
@@ -560,6 +560,13 @@ async function hybridCall(prompt,key,logs,label,trace){const ctrl=new AbortContr
  logs.push(label+' '+field+' '+parsed[field].length+'件');
  return parsed;
  }finally{clearTimeout(timer);}}
+
+function hybridRetryable(err){return [502,503,504].includes(err?.httpStatus);}
+async function hybridRetry(run,onRetry,wait){for(let i=1;i<=3;i++){try{return await run(i);}catch(err){if(i===3||!hybridRetryable(err))throw err;onRetry(err,i);await wait(1500*Math.pow(2,i-1));}}}
+async function hybridCall(prompt,key,logs,label,trace){
+ const before=status;
+ return hybridRetry(i=>{logs.push(label+' 試行 '+i+'/3');return hybridCallOnce(prompt,key,logs,label,trace,i);},(err,i)=>{logs.push(label+' HTTP '+err.httpStatus+'：再試行 '+i+'/2');status=before+'（HTTP '+err.httpStatus+'：再試行 '+i+'/2）';if(page==='AI教材')view();},ms=>new Promise(resolve=>setTimeout(resolve,ms)));
+}
 function hybridMatch(rows,id){if(!Array.isArray(rows))throw Error('一覧形式');const m=rows.filter(z=>z?.id===id);if(m.length!==1)throw Error('ID不足・重複 '+id);return m[0];}
 function hybridMeaning(m){if(!Array.isArray(m.entities)||m.entities.length<1||m.entities.length>10||!Array.isArray(m.relations)||!m.relations.length||m.relations.length>12||typeof m.focus!=='string'||!m.focus.trim())throw Error('意味構造形式');const ids=new Set();for(const e of m.entities){if(!partName(e.id)||ids.has(e.id)||typeof e.role!=='string'||typeof e.concept!=='string'||!e.concept.trim())throw Error('意味役割形式');ids.add(e.id);}for(const rel of m.relations){if(!rel||typeof rel.type!=='string'||!Array.isArray(rel.args)||!rel.args.length||rel.args.some(id=>!ids.has(id)))throw Error('関係参照形式：'+JSON.stringify(rel).slice(0,220));}return {...m,relations:m.relations.map((rel,i)=>({...rel,id:'rel_'+(i+1)}))};}
 function hybridPlan(p,m){
