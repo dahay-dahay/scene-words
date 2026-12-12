@@ -8,13 +8,13 @@
   "theme_color": "#fffcf6",
   "icons": [
     {
-      "src": "honey-icon-192.png",
+      "src": "honey-icon-v195-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "honey-icon-512.png",
+      "src": "honey-icon-v195-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
