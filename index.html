@@ -1069,7 +1069,7 @@ const old=localStorage.getItem(profileStorageKey);try{localStorage.setItem(profi
 profileLibrary=plan.library;uiComparisons=plan.jobs;if(hasDraft)corpusExperiment=null;if(plan.keys.has(uiKey))uiKey='';if(plan.keys.has(profileA))profileA='';if(plan.keys.has(profileB))profileB='';if(plan.keys.has(comparisonA))comparisonA='';if(profileComparison&&(plan.keys.has(profileComparison.a)||plan.keys.has(profileComparison.b)))profileComparison=null;if(lpSession?.target?.keys?.some(k=>plan.keys.has(k)))lpSession=null;uiError='';uiRetry=null;uiStorageError='';view();}
 
 
-const hwVersion='1.10.0';
+const hwVersion='1.11.0';
 let hwLatest='',hwChecking=false,hwUpdateError='';
 function hwIsNewer(a,b){if(!/^\d+\.\d+\.\d+$/.test(a)||!/^\d+\.\d+\.\d+$/.test(b))return false;const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;}
 function hwUpdateBlocked(){return uiBusy()||lpBusy||honeyConnectionBusy||!!(lpSession&&!lpSession.finished);}
@@ -1110,6 +1110,61 @@ const hgBaseView=view;view=function(){hgBaseView();const root=document.querySele
 const hgCSS=el('style');hgCSS.textContent=
 '.hg-dialog{box-sizing:border-box;width:min(440px,calc(100% - 24px));max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain;border:1px solid #e8d8ba;border-radius:26px;padding:20px;background:#fffcf6;color:#392d20;box-shadow:0 12px 45px #58402033;font:15px/1.65 system-ui,sans-serif}.hg-dialog::backdrop{background:#43332180}.hg-dialog *{box-sizing:border-box}.hg-top,.hg-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}.hg-top{font-size:11px;letter-spacing:.08em;color:#97621b;font-weight:700}.hg-dialog button{font:inherit;min-height:44px;padding:10px 14px;border:1px solid #e0d4c2;border-radius:14px;background:#fffdf9;color:#59452e;cursor:pointer}.hg-top button{font-size:13px;padding:5px 12px}.hg-art{background:linear-gradient(180deg,#fff8e9,#fffdf8);border-radius:18px;margin:12px 0 14px;overflow:hidden}.hg-art svg{display:block;width:100%;height:auto;max-height:155px}.hg-float{animation:hg-bob 2.8s ease-in-out infinite}.hg-progress{display:flex;gap:5px;margin:10px 0}.hg-progress span{flex:1;height:7px;clip-path:polygon(5% 0,95% 0,100% 50%,95% 100%,5% 100%,0 50%);background:#e8dfce}.hg-progress .on{background:#d9a13c}.hg-tag{font-size:11px;letter-spacing:.12em;color:#97621b;font-weight:700}.hg-dialog h2{font-size:25px;line-height:1.35;margin:8px 0 10px;color:#392d20}.hg-dialog p{margin:0 0 10px}.hg-list{display:grid;gap:8px;margin:12px 0}.hg-list>div{border:1px solid #ebdfcd;border-radius:12px;padding:10px 12px;background:#fff}.hg-list strong{font-size:14px;color:#74502a}.hg-list p,.hg-tip p{font-size:13px;margin:3px 0 0;line-height:1.6}.hg-tip{background:#f8eed8;border-radius:14px;padding:12px;margin:12px 0 16px}.hg-tip strong{font-size:13px;color:#97621b}.hg-dialog .hg-primary{background:#97621b;color:white;border:0;min-width:110px;margin-left:auto;font-weight:650}.hg-entry .hg-entry-button{display:flex;align-items:center;text-align:left;width:100%;gap:12px;padding:12px;background:#fff8e9;border-color:#e8d8ba}.hg-entry-button>span:nth-child(2){flex:1;min-width:0}.hg-entry-button strong,.hg-entry-button small{display:block}.hg-mini-bee{width:46px;height:46px;flex-shrink:0}.hg-mini-bee svg{width:100%;height:100%}@keyframes hg-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}@media(prefers-reduced-motion:reduce){.hg-float{animation:none}}';
 document.head.append(hgCSS);
+
+
+/* Honey home: vocabulary expands rooms, answers enrich daily life. */
+let hivePreview=null;
+const hiveActual=()=>({words:new Set(Object.values(lp.seen).flatMap(x=>Array.isArray(x?.keys)?x.keys:[])).size,answers:lp.attempts.length});
+function hiveArt(words,answers){
+ const count=3+Math.floor(Math.sqrt(words)*2), cells=[];
+ for(let ring=0;cells.length<count;ring++){
+  for(let q=-ring;q<=ring&&cells.length<count;q++)for(let r=-ring;r<=ring&&cells.length<count;r++){
+   if(Math.max(Math.abs(q),Math.abs(r),Math.abs(q+r))!==ring)continue;
+   cells.push([q,r]);
+  }
+ }
+ const shown=cells.slice(0,Math.min(count,180)), size=35, coords=shown.map(([q,r])=>[size*1.5*q,size*Math.sqrt(3)*(r+q/2)]);
+ const xs=coords.map(c=>c[0]),ys=coords.map(c=>c[1]),left=Math.min(...xs)-65,top=Math.min(...ys)-65,width=Math.max(...xs)-left+65,height=Math.max(...ys)-top+65;
+ const polygon=Array.from({length:6},(_,i)=>[size*Math.cos(i*Math.PI/3),size*Math.sin(i*Math.PI/3)].join(',')).join(' ');
+ const furniture=[
+ '<rect x="-18" y="0" width="36" height="13" rx="4" fill="#b7814c"/><rect x="-15" y="-13" width="14" height="13" rx="2" fill="#eaa95b"/><rect x="2" y="-10" width="12" height="10" rx="2" fill="#e2bb72"/>',
+ '<rect x="-18" y="-16" width="36" height="30" rx="4" fill="#b98052"/><path d="M-15 -3H15M-15 10H15" stroke="#754c35" stroke-width="2"/><path d="M-12 -14v10m5 -10v10m6 -10v10m5 3v10m6 -10v10" stroke="#83a698" stroke-width="4"/>',
+ '<rect x="-20" y="-5" width="40" height="19" rx="6" fill="#d9a39a"/><rect x="-17" y="-3" width="12" height="13" rx="4" fill="#fff7df"/><path d="M-2 -3v15" stroke="#bd8178" stroke-width="2"/>',
+ '<path d="M-8 3H8L5 16H-5Z" fill="#bc855b"/><path d="M0 4V-14" stroke="#76965e" stroke-width="3"/><circle cx="0" cy="-15" r="7" fill="#e9a6a1"/><circle cx="0" cy="-15" r="3" fill="#e9bb55"/>',
+ '<ellipse cy="8" rx="19" ry="7" fill="#be915d"/><path d="M-12 9v9m24 -9v9" stroke="#855738" stroke-width="3"/><rect x="-11" y="-3" width="9" height="10" rx="3" fill="#fff9ed"/><rect x="4" y="-3" width="9" height="10" rx="3" fill="#fff9ed"/>'
+ ];
+ let art='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[left,top,width,height].join(' ')+'" role="img" aria-label="蜂たちの暮らす巣"><defs><linearGradient id="hhwall" x2="0" y2="1"><stop stop-color="#f8d78d"/><stop offset="1" stop-color="#dfa64f"/></linearGradient></defs>';
+ const richness=Math.floor(Math.sqrt(answers)*2);
+ coords.forEach(([x,y],i)=>{
+  const filled=i<richness, detail=richness>=shown.length?Math.min(3,Math.floor(richness/shown.length)):0;
+  art+='<g transform="translate('+x+' '+y+')"><polygon points="'+polygon+'" fill="url(#hhwall)" stroke="#b77c31" stroke-width="2"/><polygon points="'+polygon+'" transform="scale(.82)" fill="'+(filled?'#fff0c8':'#fbe3ae')+'" stroke="#e8bd70" stroke-width="1.5"/><path d="M-18 17H18" stroke="#d3a25d" stroke-width="2" stroke-linecap="round"/>';
+  if(filled)art+=furniture[i%furniture.length];
+  if(filled&&detail>0)art+='<circle cx="19" cy="-13" r="4" fill="#ffce55"/><path d="M19 -21v4m-8 4h4m8 0h4" stroke="#fff9db" stroke-width="2"/>';
+  if(filled&&detail>1)art+='<g transform="translate(15 5) scale(.31)">'+hbBee()+'</g>';
+  art+='</g>';
+ });
+ const bees=Math.min(8,1+Math.floor(Math.sqrt(answers)/4));
+ for(let i=0;i<bees;i++){const c=coords[(i*7)%coords.length];art+='<g transform="translate('+(c[0]+37)+' '+(c[1]-30)+') scale(.49)"><g class="hh-bob" style="animation-delay:'+(-i*.47)+'s">'+hbBee()+'</g></g>';}
+ return art+'</svg>';
+}
+function hiveCard(root){
+ const real=hiveActual(), data=hivePreview||real, p=section(root,'小さな蜂の暮らし');p.classList.add('hh-card');
+ const art=el('div',undefined,'hh-art');art.innerHTML=hiveArt(data.words,data.answers);p.append(art,el('p',data.words||data.answers?'今日も、蜂たちが思い思いに暮らしています。':'ここから、蜂たちの小さな暮らしが始まります。'));
+ if(hivePreview)p.append(el('small','デバッグ表示中：'+data.words+'語 / '+data.answers+'問'));
+ if(new URLSearchParams(location.search).get('debug')==='1')p.append(uiButton('蜂の巣のデバッグ',()=>hiveDebug()));
+ const first=root.querySelector('section:not(.hh-card)');if(first)root.insertBefore(p,first);
+}
+function hiveDebug(){
+ const actual=hiveActual();let draft={...(hivePreview||actual)};const d=el('dialog',undefined,'hg-dialog hh-debug');d.setAttribute('aria-label','蜂の巣のデバッグ');document.body.append(d);
+ const art=el('div',undefined,'hh-art');const render=()=>{art.innerHTML=hiveArt(draft.words,draft.answers);};
+ d.append(el('h2','蜂の巣のデバッグ'),el('p','表示専用です。学習履歴には保存されません。'),art);
+ const fields={};for(const [key,label,max] of [['words','単語数',5000],['answers','回答数',50000]]){const l=el('label',label),n=el('input');n.type='number';n.min='0';n.max=String(max);n.step='1';n.value=String(draft[key]);fields[key]=n;n.oninput=()=>{draft[key]=Math.max(0,Math.min(max,Math.floor(Number(n.value)||0)));render();};l.append(n);d.append(l);}
+ for(const [label,w,a] of [['はじまり',0,0],['広い巣',120,5],['豊かな小さな巣',5,120],['にぎやかな巣',150,500]])d.append(uiButton(label,()=>{draft={words:w,answers:a};fields.words.value=String(w);fields.answers.value=String(a);render();}));
+ const close=()=>{d.close();d.remove();};d.addEventListener('cancel',e=>{e.preventDefault();close();});
+ d.append(uiButton('ホームに反映',()=>{hivePreview={...draft};close();uiGo('home');},'sw-primary'),uiButton('実際の学習記録に戻す',()=>{hivePreview=null;close();view();}),uiButton('閉じる',close));render();d.showModal();
+}
+const hiveCSS=el('style');hiveCSS.textContent='.hh-card{background:#fffcf4!important;border:1px solid #e8d6b1!important;color:#68472d!important}.hh-art{background:radial-gradient(ellipse at 50% 45%,#fff9e8,#f5edda);border-radius:18px;overflow:hidden;padding:8px}.hh-art svg{display:block;width:100%;height:230px}.hh-card p{font-size:13px;text-align:center;margin:10px 0}.hh-bob{animation:hh-bob 3s ease-in-out infinite}@keyframes hh-bob{50%{transform:translateY(-8px)}}@media(prefers-reduced-motion:reduce){.hh-bob{animation:none}}.hh-debug label{display:block;margin:10px 0}.hh-debug input{display:block;width:100%;min-height:44px;font:inherit}.hh-debug button{margin:4px}';document.head.append(hiveCSS);
+const hiveBaseView=view;view=function(){hiveBaseView();const root=document.querySelector('#app');if(uiPage==='home')hiveCard(root);if(uiPage==='settings'){const p=section(root,'蜂の巣のデバッグ');p.append(uiButton('成長の見た目を確認する',hiveDebug));}};
 
 switchPage('AI教材');
 if(!hgSeen)hgOpen();
